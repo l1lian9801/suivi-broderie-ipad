@@ -1,5 +1,5 @@
 // Service worker : l'appli fonctionne hors ligne une fois ouverte une première fois.
-const VERSION = 'v2';
+const VERSION = 'v3';
 const CACHE = 'broderie-' + VERSION;
 const CORE = [
   './',

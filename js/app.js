@@ -192,6 +192,7 @@ const V = {
   undo: [],
   paint: false,
   manual: null, // correction de grille : { step, p1 }
+  target: -1, // case visée pendant l'appui
   saveTimer: null,
 };
 const stage = $('stage'), pageImg = $('pageImg'), overlay = $('overlay'), pdfCanvas = $('pdfCanvas');
@@ -563,6 +564,17 @@ function redraw() {
       }
     }
   }
+  // case visée pendant l'appui
+  if (V.target >= 0 && V.target < cols * rows) {
+    const c = V.target % cols, r = (V.target / cols) | 0;
+    const x0 = X(gx[c]), x1 = X(gx[c + 1]), y0 = Y(gy[r]), y1 = Y(gy[r + 1]);
+    const lw = Math.max(2, Math.round(3 * dpr));
+    octx.lineWidth = lw;
+    octx.strokeStyle = '#fff';
+    octx.strokeRect(x0 - lw, y0 - lw, x1 - x0 + 2 * lw, y1 - y0 + 2 * lw);
+    octx.strokeStyle = '#0ea5e9';
+    octx.strokeRect(x0 - lw * 2, y0 - lw * 2, x1 - x0 + 4 * lw, y1 - y0 + 4 * lw);
+  }
   drawManualMarks();
 }
 function bisectFloor(arr, v) {
@@ -747,6 +759,8 @@ stage.addEventListener('pointerdown', (e) => {
   if (pointers.size === 1) {
     const pt = local(e);
     gesture = { type: 'single', start: pt, t: performance.now(), tx: V.tx, ty: V.ty, moved: false, multi: false, painted: null };
+    // montre tout de suite la case visée (cadre bleu) : on voit où le doigt tombe
+    if (!V.manual && !V.paint && tapAllowed()) setTarget(cellAt(pt.x, pt.y));
     if (V.paint && !V.manual) {
       const i = cellAt(pt.x, pt.y);
       if (i >= 0) {
@@ -757,6 +771,7 @@ stage.addEventListener('pointerdown', (e) => {
       }
     }
   } else if (pointers.size === 2) {
+    setTarget(-1);
     const [a, b] = [...pointers.values()];
     gesture = {
       type: 'pinch',
@@ -787,7 +802,10 @@ stage.addEventListener('pointermove', (e) => {
   } else if (gesture.type === 'single') {
     const p = pointers.get(e.pointerId);
     const dx = p.x - gesture.start.x, dy = p.y - gesture.start.y;
-    if (!gesture.moved && Math.hypot(dx, dy) > 8) gesture.moved = true;
+    if (!gesture.moved && Math.hypot(dx, dy) > 8) {
+      gesture.moved = true;
+      setTarget(-1);
+    }
     if (gesture.moved) {
       V.tx = gesture.tx + dx;
       V.ty = gesture.ty + dy;
@@ -808,8 +826,9 @@ function endPointer(e) {
     commitPaint(gesture);
     gesture = null;
   } else if (gesture.type === 'single') {
-    const quick = performance.now() - gesture.t < 450;
+    const quick = performance.now() - gesture.t < 1200;
     if (!gesture.moved && !gesture.multi && quick && e.type === 'pointerup') onTap(pt);
+    setTarget(-1);
     gesture = null;
   } else if (gesture.type === 'pinch') {
     if (pointers.size === 1) {
@@ -856,10 +875,20 @@ function commitPaint(g) {
   }
 }
 
+// carrés assez grands à l'écran pour viser au doigt (sinon : « Zoomez »)
+function tapAllowed() {
+  return !V.gx || ((V.gx[V.cols] - V.gx[0]) / V.cols) * V.s >= 14;
+}
+function setTarget(i) {
+  if (V.target === i) return;
+  V.target = i;
+  queueRedraw();
+}
+
 function onTap(pt) {
   if (V.manual) return manualTap(pt);
   // trop dézoomé : un toucher serait forcément imprécis (ou accidentel)
-  if (V.gx && ((V.gx[V.cols] - V.gx[0]) / V.cols) * V.s < 9) {
+  if (V.gx && !tapAllowed()) {
     toast('Zoomez pour valider un carré');
     return;
   }
