@@ -215,7 +215,15 @@ $('fileInput').onchange = async () => {
     if (token !== importToken) return;
     busy('Recherche de la grille…');
     await nextFrame();
-    const grid = imp.detect(importSource.base);
+    let grid = null;
+    if (importSource.cellGrid) {
+      try {
+        grid = await importSource.cellGrid();
+      } catch (e) {
+        console.warn('grille du PDF illisible', e);
+      }
+    }
+    if (!grid) grid = imp.detect(importSource.base);
     if (token !== importToken) return;
     busy(null);
     startCalibration(importSource, grid, name);
