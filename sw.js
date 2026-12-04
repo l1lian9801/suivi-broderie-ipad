@@ -1,5 +1,5 @@
-// Service worker : l'appli fonctionne hors ligne une fois ouverte une première fois.
-const VERSION = 'v4';
+// Service worker : après la première ouverture, l'appli marche sans internet.
+const VERSION = 'v10';
 const CACHE = 'broderie-' + VERSION;
 const CORE = [
   './',
@@ -8,7 +8,10 @@ const CORE = [
   'js/app.js',
   'js/db.js',
   'js/grid.js',
-  'js/pdf.js',
+  'js/importer.js',
+  'js/calibrate.js',
+  'js/viewer.js',
+  'js/viewport.js',
   'manifest.webmanifest',
   'icons/icon-192.png',
   'icons/icon-512.png',
@@ -30,16 +33,16 @@ self.addEventListener('activate', (e) => {
   );
 });
 
-// Réseau d'abord pour le code de l'appli (mises à jour rapides), cache si hors ligne.
-// Cache d'abord pour pdf.js (gros fichiers qui ne changent pas).
+// Code de l'appli : réseau d'abord (mises à jour), cache si hors ligne.
+// pdf.js (gros, ne change pas) : cache d'abord.
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
-  const isVendor = req.url.includes('/vendor/');
+  const vendor = req.url.includes('/vendor/');
   e.respondWith(
     (async () => {
       const cache = await caches.open(CACHE);
-      if (isVendor) {
+      if (vendor) {
         const hit = await cache.match(req);
         if (hit) return hit;
         const res = await fetch(req);

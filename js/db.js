@@ -1,28 +1,30 @@
-// Stockage local (IndexedDB) : projets, PDF d'origine, pages rendues, progression.
-const DB_NAME = 'broderie';
-const DB_VERSION = 1;
+// Stockage local (IndexedDB) : nombre de projets illimité, tout reste sur l'iPad.
+//   meta  : infos légères pour la liste (nom, taille, avancement…)
+//   cells : couleurs des cases + cases faites (gros tableaux)
+//   blobs : images (modèle d'origine recadré, miniature)
 
-let dbPromise = null;
+const NAME = 'ma-broderie';
+const VERSION = 1;
+let dbp = null;
 
 function open() {
-  if (dbPromise) return dbPromise;
-  dbPromise = new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, DB_VERSION);
+  if (dbp) return dbp;
+  dbp = new Promise((resolve, reject) => {
+    const req = indexedDB.open(NAME, VERSION);
     req.onupgradeneeded = () => {
       const db = req.result;
-      // projects : { id, name, createdAt, updatedAt, color, pdfOpacity, currentPage, pages: [{ w, h, grid, total, done }] }
-      if (!db.objectStoreNames.contains('projects')) db.createObjectStore('projects', { keyPath: 'id' });
-      // files : clé = id du projet, valeur = { data: ArrayBuffer } (le PDF d'origine)
-      if (!db.objectStoreNames.contains('files')) db.createObjectStore('files');
-      // images : clé = "id:page" (page rendue en JPEG) ou "id:thumb"
-      if (!db.objectStoreNames.contains('images')) db.createObjectStore('images');
-      // progress : clé = "id:page", valeur = Uint8Array (1 octet par carré, 1 = fait)
-      if (!db.objectStoreNames.contains('progress')) db.createObjectStore('progress');
+      if (!db.objectStoreNames.contains('meta')) db.createObjectStore('meta', { keyPath: 'id' });
+      if (!db.objectStoreNames.contains('cells')) db.createObjectStore('cells', { keyPath: 'id' });
+      if (!db.objectStoreNames.contains('blobs')) db.createObjectStore('blobs');
     };
-    req.onsuccess = () => resolve(req.result);
+    req.onsuccess = () => {
+      const db = req.result;
+      db.onversionchange = () => db.close();
+      resolve(db);
+    };
     req.onerror = () => reject(req.error);
   });
-  return dbPromise;
+  return dbp;
 }
 
 function tx(stores, mode, fn) {
@@ -30,50 +32,61 @@ function tx(stores, mode, fn) {
     (db) =>
       new Promise((resolve, reject) => {
         const t = db.transaction(stores, mode);
-        let result;
-        t.oncomplete = () => resolve(result);
+        let out;
+        const s = Array.isArray(stores) ? stores.map((n) => t.objectStore(n)) : [t.objectStore(stores)];
+        const r = fn(...s);
+        if (r && 'onsuccess' in r) r.onsuccess = () => (out = r.result);
+        t.oncomplete = () => resolve(out);
         t.onerror = () => reject(t.error);
-        t.onabort = () => reject(t.error || new Error('Transaction annulée'));
-        const r = fn(t);
-        if (r && typeof r.then !== 'function') result = r;
-        if (r instanceof IDBRequest) r.onsuccess = () => (result = r.result);
+        t.onabort = () => reject(t.error || new Error('Enregistrement annulé (espace plein ?)'));
       })
   );
 }
 
-function get(store, key) {
-  return tx([store], 'readonly', (t) => t.objectStore(store).get(key));
-}
-function put(store, value, key) {
-  return tx([store], 'readwrite', (t) => {
-    t.objectStore(store).put(value, key);
-  });
-}
-
 export const db = {
-  async listProjects() {
-    const all = await tx(['projects'], 'readonly', (t) => t.objectStore('projects').getAll());
-    return (all || []).sort((a, b) => b.updatedAt - a.updatedAt);
-  },
-  getProject: (id) => get('projects', id),
-  saveProject: (p) => put('projects', p),
-  getFile: (id) => get('files', id),
-  saveFile: (id, data) => put('files', { data }, id),
-  getImage: (key) => get('images', key),
-  saveImage: (key, buf, type) => put('images', { data: buf, type }, key),
-  getProgress: (key) => get('progress', key),
-  saveProgress: (key, arr) => put('progress', arr, key),
-  async deleteProject(id) {
-    const p = await get('projects', id);
-    const n = p ? p.pages.length : 0;
-    await tx(['projects', 'files', 'images', 'progress'], 'readwrite', (t) => {
-      t.objectStore('projects').delete(id);
-      t.objectStore('files').delete(id);
-      t.objectStore('images').delete(id + ':thumb');
-      for (let i = 0; i < n; i++) {
-        t.objectStore('images').delete(id + ':' + i);
-        t.objectStore('progress').delete(id + ':' + i);
-      }
-    });
-  },
+  listMeta: () => tx('meta', 'readonly', (m) => m.getAll()).then((a) => (a || []).sort((x, y) => y.openedAt - x.openedAt)),
+  getMeta: (id) => tx('meta', 'readonly', (m) => m.get(id)),
+  putMeta: (meta) => tx('meta', 'readwrite', (m) => m.put(meta)),
+  getCells: (id) => tx('cells', 'readonly', (c) => c.get(id)),
+  getBlob: (key) => tx('blobs', 'readonly', (b) => b.get(key)),
+  putBlob: (key, rec) => tx('blobs', 'readwrite', (b) => b.put(rec, key)),
+
+  /** Enregistre un projet complet (création). */
+  createProject: (meta, cells, blobs) =>
+    tx(['meta', 'cells', 'blobs'], 'readwrite', (m, c, b) => {
+      m.put(meta);
+      c.put(cells);
+      for (const k in blobs) b.put(blobs[k], meta.id + ':' + k);
+    }),
+
+  /** Sauvegarde de l'avancement (rapide : seulement les cases faites + compteurs). */
+  saveProgress: (meta, id, done) =>
+    tx(['meta', 'cells'], 'readwrite', (m, c) => {
+      m.put(meta);
+      const r = c.get(id);
+      r.onsuccess = () => {
+        const rec = r.result;
+        if (rec) {
+          rec.done = done;
+          c.put(rec);
+        }
+      };
+    }),
+
+  deleteProject: (id) =>
+    tx(['meta', 'cells', 'blobs'], 'readwrite', (m, c, b) => {
+      m.delete(id);
+      c.delete(id);
+      b.delete(id + ':image');
+      b.delete(id + ':thumb');
+    }),
 };
+
+// Demande à Safari de ne pas effacer les données de l'appli.
+export function askPersistence() {
+  try {
+    if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
+  } catch (e) {
+    /* rien */
+  }
+}
