@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <title>Ma Broderie</title>
-  <meta name="description" content="Suivez l'avancement de vos modèles de broderie : importez un PDF, touchez les carrés terminés.">
-  <meta name="theme-color" content="#9f1239">
+  <meta name="description" content="Suivez votre broderie case par case : importez un modèle PDF ou SVG, touchez les points brodés.">
+  <meta name="theme-color" content="#26211f">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -17,122 +17,99 @@
 </head>
 <body>
   <!-- ACCUEIL -->
-  <section id="home" class="view">
-    <header class="home-header">
+  <section id="home" class="screen">
+    <header class="home-head">
       <img src="icons/icon-192.png" alt="" class="logo">
       <h1>Ma Broderie</h1>
     </header>
 
-    <div class="home-actions">
-      <button id="btnNew" class="big-btn primary">
-        <span class="big-icon">＋</span>
-        <span><strong>Nouvelle broderie</strong><small>Importer un modèle PDF</small></span>
+    <div class="choices">
+      <button id="btnImport" class="choice primary">
+        <span class="choice-icon">＋</span>
+        <span class="choice-text"><strong>Importer un projet</strong><small>Modèle PDF, SVG ou image</small></span>
       </button>
-      <button id="btnContinue" class="big-btn">
-        <span class="big-icon">▶</span>
-        <span><strong>Reprendre</strong><small id="continueName">Dernière broderie</small></span>
+      <button id="btnContinue" class="choice" disabled>
+        <span class="choice-icon">▶</span>
+        <span class="choice-text"><strong>Continuer un projet</strong><small id="continueName">Aucun projet pour l'instant</small></span>
       </button>
     </div>
 
-    <h2 class="section-title">Broderies en cours</h2>
-    <div id="projectList" class="project-list"></div>
-    <p id="emptyState" class="empty" hidden>
-      Aucune broderie pour l'instant.<br>Touchez <strong>Nouvelle broderie</strong> pour importer un modèle PDF.
-    </p>
-    <p class="footnote" id="storageNote"></p>
-    <input id="fileInput" type="file" accept="application/pdf,.pdf" multiple hidden>
+    <h2 class="list-title" id="listTitle" hidden>Mes projets</h2>
+    <div id="projects" class="projects"></div>
+    <input id="fileInput" type="file" accept=".pdf,.svg,application/pdf,image/svg+xml,image/*" hidden>
   </section>
 
-  <!-- VISIONNEUSE -->
-  <section id="viewer" class="view" hidden>
-    <header class="topbar">
-      <button id="btnBack" class="icon-btn" aria-label="Retour à l'accueil">‹</button>
-      <div class="title-wrap">
-        <div id="projTitle" class="proj-title"></div>
-        <div id="progressText" class="progress-text"></div>
-      </div>
-      <button id="btnUndo" class="icon-btn" aria-label="Annuler" disabled>↶</button>
-      <button id="btnSettings" class="icon-btn" aria-label="Réglages">⚙</button>
+  <!-- CHOIX DE LA PAGE (PDF de plusieurs pages) -->
+  <section id="pages" class="screen" hidden>
+    <header class="bar">
+      <button class="bar-btn" data-action="cancel-import">Annuler</button>
+      <div class="bar-title"><strong>Quelle page contient la grille ?</strong></div>
+      <span class="bar-btn ghost"></span>
     </header>
+    <div id="pageList" class="page-list"></div>
+  </section>
 
-    <div id="stage">
-      <img id="pageImg" alt="" hidden>
-      <canvas id="pdfCanvas"></canvas>
-      <canvas id="overlay"></canvas>
-      <div id="banner" class="banner" hidden></div>
-      <div id="noGrid" class="no-grid" hidden>
-        Pas de grille détectée sur cette page.
-        <button id="btnNoGridFix" class="link-btn">Placer la grille</button>
+  <!-- VÉRIFICATION DE LA GRILLE -->
+  <section id="calib" class="screen dark" hidden>
+    <header class="bar">
+      <button class="bar-btn" data-action="cancel-import">Annuler</button>
+      <div class="bar-title"><input id="projName" class="name-input" maxlength="60" aria-label="Nom du projet"></div>
+      <button id="btnCalibOk" class="bar-btn strong">Valider</button>
+    </header>
+    <div class="stage"><canvas id="calibCanvas"></canvas></div>
+    <footer class="calib-panel">
+      <p id="calibMsg" class="calib-msg"></p>
+      <div class="calib-row">
+        <div class="stepper">
+          <span>Colonnes</span>
+          <button data-step="cols" data-d="-1">−</button>
+          <input id="inCols" type="number" inputmode="numeric" min="1" max="2000">
+          <button data-step="cols" data-d="1">+</button>
+        </div>
+        <div class="stepper">
+          <span>Lignes</span>
+          <button data-step="rows" data-d="-1">−</button>
+          <input id="inRows" type="number" inputmode="numeric" min="1" max="2000">
+          <button data-step="rows" data-d="1">+</button>
+        </div>
+        <button id="btnAdjust" class="pill">Déplacer les coins</button>
       </div>
-    </div>
-
-    <footer class="bottombar">
-      <div id="pageNav" class="page-nav" hidden>
-        <button id="btnPrev" class="icon-btn small" aria-label="Page précédente">‹</button>
-        <span id="pageLabel"></span>
-        <button id="btnNext" class="icon-btn small" aria-label="Page suivante">›</button>
-      </div>
-      <div class="tools">
-        <button id="btnPaint" class="tool-btn" aria-pressed="false" title="Glisser le doigt pour colorier plusieurs carrés">✎ Glisser</button>
-        <button id="btnZoomOut" class="icon-btn small" aria-label="Dézoomer">−</button>
-        <button id="btnFit" class="icon-btn small" aria-label="Voir toute la page">⤢</button>
-        <button id="btnZoomIn" class="icon-btn small" aria-label="Zoomer">＋</button>
-      </div>
-      <label class="opacity-quick">
-        <span>PDF</span>
-        <input id="opacityQuick" type="range" min="5" max="100" step="5" aria-label="Opacité du PDF">
-      </label>
     </footer>
   </section>
 
-  <!-- RÉGLAGES -->
-  <div id="sheetBackdrop" class="backdrop" hidden></div>
-  <div id="sheet" class="sheet" hidden>
-    <div class="sheet-handle"></div>
-    <h3>Réglages</h3>
+  <!-- BRODERIE -->
+  <section id="work" class="screen dark" hidden>
+    <canvas id="workCanvas"></canvas>
+    <header class="bar float">
+      <button class="bar-btn" id="btnBack" aria-label="Retour">‹ Projets</button>
+      <div class="bar-title">
+        <strong id="workName"></strong>
+        <small id="workProgress"></small>
+      </div>
+      <div class="bar-tools">
+        <button class="bar-btn icon" id="btnView" title="Voir le modèle d'origine">◐</button>
+        <button class="bar-btn icon" id="btnFit" title="Tout voir">⤢</button>
+        <button class="bar-btn icon" id="btnUndo" title="Annuler le dernier point" disabled>↶</button>
+      </div>
+    </header>
+    <div class="progress-line"><div id="progressFill"></div></div>
+  </section>
 
-    <label class="field">
-      <span>Opacité du PDF <output id="opacityOut"></output></span>
-      <input id="opacity" type="range" min="5" max="100" step="5">
-    </label>
-
-    <div class="field">
-      <span>Couleur des carrés validés</span>
-      <div id="swatches" class="swatches"></div>
-    </div>
-
-    <label class="field row">
-      <span>Grille noire par-dessus les carrés</span>
-      <input id="showGrid" type="checkbox" class="switch">
-    </label>
-
-    <div class="sheet-buttons">
-      <button id="btnFixGrid" class="btn">Corriger la grille</button>
-      <button id="btnRedetect" class="btn">Re-détecter</button>
-      <button id="btnRename" class="btn">Renommer</button>
-      <button id="btnClearPage" class="btn danger">Effacer cette page</button>
-    </div>
-    <button id="btnCloseSheet" class="btn primary wide">Fermer</button>
+  <!-- ATTENTE -->
+  <div id="busy" class="busy" hidden>
+    <div class="busy-box"><div class="spinner"></div><p id="busyText">Chargement…</p></div>
   </div>
 
-  <!-- DIALOGUE GRILLE MANUELLE -->
-  <dialog id="gridDialog">
-    <form method="dialog">
-      <h3>Taille de la grille</h3>
-      <p>Combien de carrés entre les deux coins que vous avez touchés ?</p>
-      <label class="field row"><span>Colonnes (largeur)</span><input id="gridCols" type="number" min="1" max="1000" inputmode="numeric" required></label>
-      <label class="field row"><span>Lignes (hauteur)</span><input id="gridRows" type="number" min="1" max="1000" inputmode="numeric" required></label>
-      <div class="dialog-buttons">
-        <button value="cancel" class="btn" formnovalidate>Annuler</button>
-        <button value="ok" class="btn primary">Valider</button>
+  <!-- BOÎTE DE DIALOGUE -->
+  <div id="dialog" class="dialog" hidden>
+    <div class="dialog-box">
+      <p id="dialogText"></p>
+      <input id="dialogInput" hidden maxlength="60">
+      <div class="dialog-btns">
+        <button id="dialogCancel">Annuler</button>
+        <button id="dialogOk" class="strong">OK</button>
       </div>
-    </form>
-  </dialog>
-
-  <!-- CHARGEMENT -->
-  <div id="loading" class="loading" hidden>
-    <div class="spinner"></div>
-    <div id="loadingText">Chargement…</div>
+    </div>
   </div>
 
   <div id="toast" class="toast" hidden></div>
