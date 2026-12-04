@@ -1,5 +1,5 @@
 // Service worker : après la première ouverture, l'appli marche sans internet.
-const VERSION = 'v10';
+const VERSION = 'v11';
 const CACHE = 'broderie-' + VERSION;
 const CORE = [
   './',
