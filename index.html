@@ -5,10 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <title>Ma Broderie</title>
   <meta name="description" content="Suivez votre broderie case par case : importez un modèle PDF ou SVG, touchez les points brodés.">
-  <meta name="theme-color" content="#26211f">
+  <meta name="theme-color" content="#faf3e6">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="Broderie">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png" type="image/png">
@@ -22,6 +22,7 @@
       <img src="icons/icon-192.png" alt="" class="logo">
       <h1>Ma Broderie</h1>
     </header>
+    <p class="home-sub">Touche chaque point brodé : il se remplit de rouge.</p>
 
     <div class="choices">
       <label id="btnImport" class="choice primary" for="fileInput">
@@ -50,7 +51,7 @@
   </section>
 
   <!-- VÉRIFICATION DE LA GRILLE -->
-  <section id="calib" class="screen dark" hidden>
+  <section id="calib" class="screen calib" hidden>
     <header class="bar">
       <button class="bar-btn" data-action="cancel-import">Annuler</button>
       <div class="bar-title"><input id="projName" class="name-input" maxlength="60" aria-label="Nom du projet"></div>
@@ -78,20 +79,25 @@
   </section>
 
   <!-- BRODERIE -->
-  <section id="work" class="screen dark" hidden>
+  <section id="work" class="screen work" hidden>
     <canvas id="workCanvas"></canvas>
-    <header class="bar float">
-      <button class="bar-btn" id="btnBack" aria-label="Retour">‹ Projets</button>
-      <div class="bar-title">
+    <header class="work-top">
+      <button class="round-btn" id="btnBack" aria-label="Retour aux projets">‹</button>
+      <div class="work-title">
         <strong id="workName"></strong>
         <small id="workProgress"></small>
-      </div>
-      <div class="bar-tools">
-        <button class="bar-btn icon" id="btnFit" title="Tout voir">⤢</button>
-        <button class="bar-btn icon" id="btnUndo" title="Annuler le dernier point" disabled>↶</button>
+        <div class="mini-bar"><div id="progressFill"></div></div>
       </div>
     </header>
-    <div class="progress-line"><div id="progressFill"></div></div>
+    <nav class="dock">
+      <label class="dock-opacity" title="Opacité du modèle">
+        <span class="dock-icon">◐</span>
+        <input id="opacity" type="range" min="10" max="100" step="5" value="100" aria-label="Opacité du modèle">
+        <span id="opacityVal" class="dock-val">100 %</span>
+      </label>
+      <button class="dock-btn" id="btnFit" title="Tout voir" aria-label="Tout voir">⤢</button>
+      <button class="dock-btn" id="btnUndo" title="Annuler le dernier point" aria-label="Annuler le dernier point" disabled>↶</button>
+    </nav>
   </section>
 
   <!-- ATTENTE -->

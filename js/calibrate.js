@@ -94,7 +94,7 @@ export class Calibrator {
 
   draw(ctx, vp) {
     const d = vp.dpr;
-    ctx.fillStyle = '#26211f';
+    ctx.fillStyle = '#ece4d4';
     ctx.fillRect(0, 0, vp.c.width, vp.c.height);
     ctx.setTransform(vp.scale * d, 0, 0, vp.scale * d, vp.ox * d, vp.oy * d);
     ctx.imageSmoothingEnabled = true;
