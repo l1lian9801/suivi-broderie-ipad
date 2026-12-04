@@ -135,10 +135,9 @@ function projectMenu(card, m) {
   };
 }
 
-$('btnImport').onclick = () => {
-  $('fileInput').value = '';
-  $('fileInput').click();
-};
+// Le bouton d'import est un <label> relié au champ fichier : c'est le toucher lui-même
+// qui ouvre le sélecteur (iOS refuse parfois un clic déclenché par le code).
+$('fileInput').addEventListener('click', (e) => e.stopPropagation());
 $('btnContinue').onclick = async () => {
   const [last] = await db.listMeta();
   if (last) openProject(last.id);
@@ -165,6 +164,7 @@ document.querySelectorAll('[data-action="cancel-import"]').forEach((b) => (b.onc
 
 $('fileInput').onchange = async () => {
   const file = $('fileInput').files[0];
+  $('fileInput').value = ''; // permet de réimporter le même fichier
   if (!file) return;
   const k = imp.kind(file);
   if (!k) {
