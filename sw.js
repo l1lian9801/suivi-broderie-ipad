@@ -1,5 +1,5 @@
 // Service worker : après la première ouverture, l'appli marche sans internet.
-const VERSION = 'v12';
+const VERSION = 'v13';
 const CACHE = 'broderie-' + VERSION;
 const CORE = [
   './',
@@ -12,6 +12,7 @@ const CORE = [
   'js/calibrate.js',
   'js/viewer.js',
   'js/viewport.js',
+  'js/source.js',
   'manifest.webmanifest',
   'icons/icon-192.png',
   'icons/icon-512.png',

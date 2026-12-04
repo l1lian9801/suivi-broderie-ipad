@@ -1,145 +1,19 @@
-// Import d'un modèle (PDF, SVG ou image) :
-//  1. rendu en haute résolution sur un canvas
-//  2. détection de la grille de cases (grid.js)
-//  3. « normalisation » : le modèle est recalé case par case sur la grille interne
-//     de l'appli (colonnes × lignes), chaque case reçoit UNE couleur.
-// Ensuite l'appli ne travaille plus qu'avec cette grille : affichage net à tout zoom
-// et case touchée = case affichée.
+// Import d'un modèle : détection de la grille de cases (grid.js) sur l'image de base,
+// puis création du projet. Le modèle d'origine est gardé tel quel (symboles compris) ;
+// la grille détectée (positions de chaque ligne) sert à placer les cases rouges et
+// à savoir quelle case est touchée.
 
 import { detectGrid, refineGrid } from './grid.js';
+import { makeCanvas } from './source.js';
 
-const MAX_DIM = 4096; // côté max du rendu
-const MAX_AREA = 14e6; // limite des canvas de Safari (16,7 Mpx)
-const DETECT_DIM = 2000;
-
-let pdfjs = null;
-async function loadPdfJs() {
-  if (pdfjs) return pdfjs;
-  pdfjs = await import('../vendor/pdfjs/pdf.min.mjs');
-  pdfjs.GlobalWorkerOptions.workerSrc = new URL('../vendor/pdfjs/pdf.worker.min.mjs', import.meta.url).href;
-  return pdfjs;
-}
-
-function fitScale(w, h, maxDim = MAX_DIM, maxArea = MAX_AREA) {
-  let s = maxDim / Math.max(w, h);
-  if (w * h * s * s > maxArea) s = Math.sqrt(maxArea / (w * h));
-  return s;
-}
-
-export function makeCanvas(w, h) {
-  const c = document.createElement('canvas');
-  c.width = Math.max(1, Math.round(w));
-  c.height = Math.max(1, Math.round(h));
-  return c;
-}
-
-export function kind(file) {
-  const n = file.name.toLowerCase();
-  if (file.type === 'application/pdf' || n.endsWith('.pdf')) return 'pdf';
-  if (file.type === 'image/svg+xml' || n.endsWith('.svg')) return 'svg';
-  if (file.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|heic)$/.test(n)) return 'image';
-  return null;
-}
+export { makeCanvas };
 
 export function baseName(file) {
   return file.name.replace(/\.[a-z0-9]+$/i, '').replace(/[_]+/g, ' ').trim() || 'Ma broderie';
 }
 
-/** Ouvre un PDF ; renvoie { pages, thumb(i), render(i) }. */
-export async function openPdf(file) {
-  const lib = await loadPdfJs();
-  const base = new URL('../vendor/pdfjs/', import.meta.url).href;
-  const doc = await lib.getDocument({
-    data: new Uint8Array(await file.arrayBuffer()),
-    cMapUrl: base + 'cmaps/',
-    cMapPacked: true,
-    standardFontDataUrl: base + 'standard_fonts/',
-    wasmUrl: base + 'wasm/',
-  }).promise;
-  const renderAt = async (i, maxDim, maxArea) => {
-    const page = await doc.getPage(i + 1);
-    const vp1 = page.getViewport({ scale: 1 });
-    const vp = page.getViewport({ scale: fitScale(vp1.width, vp1.height, maxDim, maxArea) });
-    const c = makeCanvas(vp.width, vp.height);
-    const ctx = c.getContext('2d');
-    ctx.fillStyle = '#fff';
-    ctx.fillRect(0, 0, c.width, c.height);
-    await page.render({ canvasContext: ctx, canvas: c, viewport: vp }).promise;
-    page.cleanup();
-    return c;
-  };
-  return {
-    pages: doc.numPages,
-    thumb: (i) => renderAt(i, 360, 2e5),
-    render: (i) => renderAt(i, MAX_DIM, MAX_AREA),
-    close: () => doc.destroy(),
-  };
-}
-
-function loadImg(url) {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error("Impossible de lire l'image"));
-    img.src = url;
-  });
-}
-
-/** SVG → canvas haute résolution (le SVG est vectoriel : on choisit la taille). */
-export async function renderSvg(file) {
-  let text = await file.text();
-  const doc = new DOMParser().parseFromString(text, 'image/svg+xml');
-  const svg = doc.documentElement;
-  if (!svg || svg.nodeName.toLowerCase() !== 'svg') throw new Error('Fichier SVG invalide');
-  let w = parseFloat(svg.getAttribute('width')), h = parseFloat(svg.getAttribute('height'));
-  const vb = (svg.getAttribute('viewBox') || '').split(/[\s,]+/).map(Number);
-  if (vb.length === 4 && vb[2] > 0 && vb[3] > 0) {
-    if (!(w > 0) || !(h > 0) || /%/.test(svg.getAttribute('width') || '')) {
-      w = vb[2];
-      h = vb[3];
-    }
-  }
-  if (!(w > 0) || !(h > 0)) {
-    w = 1000;
-    h = 1000;
-  }
-  const s = fitScale(w, h);
-  svg.setAttribute('width', String(w * s));
-  svg.setAttribute('height', String(h * s));
-  if (!svg.getAttribute('viewBox')) svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
-  svg.setAttribute('preserveAspectRatio', 'none');
-  text = new XMLSerializer().serializeToString(svg);
-  const url = URL.createObjectURL(new Blob([text], { type: 'image/svg+xml' }));
-  try {
-    const img = await loadImg(url);
-    const c = makeCanvas(w * s, h * s);
-    const ctx = c.getContext('2d');
-    ctx.fillStyle = '#fff';
-    ctx.fillRect(0, 0, c.width, c.height);
-    ctx.drawImage(img, 0, 0, c.width, c.height);
-    return c;
-  } finally {
-    URL.revokeObjectURL(url);
-  }
-}
-
-export async function renderImage(file) {
-  const url = URL.createObjectURL(file);
-  try {
-    const img = await loadImg(url);
-    const w = img.naturalWidth, h = img.naturalHeight;
-    const s = Math.min(1, fitScale(w, h));
-    const c = makeCanvas(w * s, h * s);
-    const ctx = c.getContext('2d');
-    ctx.fillStyle = '#fff';
-    ctx.fillRect(0, 0, c.width, c.height);
-    ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(img, 0, 0, c.width, c.height);
-    return c;
-  } finally {
-    URL.revokeObjectURL(url);
-  }
-}
+const MAX_AREA = 14e6; // limite des canvas de Safari (16,7 Mpx)
+const DETECT_DIM = 2000;
 
 function downscale(canvas, maxDim) {
   const s = Math.min(1, maxDim / Math.max(canvas.width, canvas.height));
@@ -312,36 +186,61 @@ export function colorBitmap(colors, cols, rows) {
   return c;
 }
 
-/** Miniature nette (cases pleines + grille légère). */
-export function thumbnail(colors, done, cols, rows) {
-  const s = Math.max(1, Math.floor(320 / Math.max(cols, rows)));
-  const bmp = colorBitmap(colors, cols, rows);
-  if (done) {
-    const ctx = bmp.getContext('2d');
-    ctx.fillStyle = '#e11d2e';
-    for (let k = 0; k < done.length; k++) if (done[k]) ctx.fillRect(k % cols, (k / cols) | 0, 1, 1);
-  }
-  const c = makeCanvas(cols * s, rows * s);
+/**
+ * Miniature : le modèle d'origine (zone de la grille) avec les cases faites en rouge.
+ * @param {CanvasImageSource} img image de la zone de grille (base recadrée)
+ */
+export function thumbnail(img, iw, ih, grid, done) {
+  const s = Math.min(1, 480 / Math.max(iw, ih));
+  const c = makeCanvas(iw * s, ih * s);
   const ctx = c.getContext('2d');
-  ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(bmp, 0, 0, c.width, c.height);
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(img, 0, 0, c.width, c.height);
+  if (done) {
+    const { xs, ys } = grid, cols = xs.length - 1;
+    ctx.fillStyle = '#e11d2e';
+    for (let k = 0; k < done.length; k++) {
+      if (!done[k]) continue;
+      const i = k % cols, j = (k / cols) | 0;
+      const x = (xs[i] - xs[0]) * s, y = (ys[j] - ys[0]) * s;
+      ctx.fillRect(x, y, (xs[i + 1] - xs[i]) * s, (ys[j + 1] - ys[j]) * s);
+    }
+  }
   return c;
 }
 
-/** Crée le projet à partir du canvas du modèle et de la grille validée. */
-export async function buildProject(src, grid, name) {
+/** Image de la zone de la grille (recadrage de l'image de base). */
+export function cropGrid(base, grid) {
+  const { xs, ys } = grid;
+  const x0 = xs[0], y0 = ys[0], w = xs[xs.length - 1] - x0, h = ys[ys.length - 1] - y0;
+  const c = makeCanvas(Math.ceil(w), Math.ceil(h));
+  c.getContext('2d').drawImage(base, x0, y0, w, h, 0, 0, w, h);
+  return c;
+}
+
+/**
+ * Crée le projet : on garde le fichier d'origine (symboles, netteté), la grille
+ * détectée, et une image de base pour l'affichage immédiat.
+ */
+export async function buildProject(source, grid, name, file) {
   const cols = grid.xs.length - 1, rows = grid.ys.length - 1;
-  const { canvas: warped, K } = warp(src, grid);
+  const { canvas: warped, K } = warp(source.base, grid);
   const colors = cellColors(warped, K, cols, rows);
+  warped.width = warped.height = 0;
   const empty = findEmpty(colors, cols * rows);
   let total = 0;
   for (let k = 0; k < empty.length; k++) if (!empty[k]) total++;
   const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
   const now = Date.now();
-  const image = await blobRecord(warped, 'image/jpeg', 0.88);
-  const thumb = await blobRecord(thumbnail(colors, null, cols, rows), 'image/png');
-  warped.width = warped.height = 0;
-  const meta = { id, name, cols, rows, total, done: 0, createdAt: now, updatedAt: now, openedAt: now, v: 1 };
+  const crop = cropGrid(source.base, grid);
+  const base = await blobRecord(crop, 'image/jpeg', 0.9);
+  const thumb = await blobRecord(thumbnail(crop, crop.width, crop.height, grid, null), 'image/jpeg', 0.85);
+  crop.width = crop.height = 0;
+  const meta = {
+    id, name, cols, rows, total, done: 0, createdAt: now, updatedAt: now, openedAt: now, v: 2,
+    src: { kind: source.kind, page: source.page, s0: source.s0, w: source.w, h: source.h, type: file.type || '' },
+    grid: { xs: Array.from(grid.xs), ys: Array.from(grid.ys) },
+  };
   const cells = { id, colors, empty, done: new Uint8Array(cols * rows) };
-  return { meta, cells, blobs: { image, thumb } };
+  return { meta, cells, blobs: { base, thumb, source: { type: file.type || '', data: file.bytes } } };
 }
