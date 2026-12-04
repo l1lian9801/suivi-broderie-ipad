@@ -24,10 +24,11 @@
     </header>
 
     <div class="choices">
-      <button id="btnImport" class="choice primary">
+      <label id="btnImport" class="choice primary" for="fileInput">
         <span class="choice-icon">＋</span>
         <span class="choice-text"><strong>Importer un projet</strong><small>Modèle PDF, SVG ou image</small></span>
-      </button>
+        <input id="fileInput" type="file" class="file-hidden">
+      </label>
       <button id="btnContinue" class="choice" disabled>
         <span class="choice-icon">▶</span>
         <span class="choice-text"><strong>Continuer un projet</strong><small id="continueName">Aucun projet pour l'instant</small></span>
@@ -36,7 +37,6 @@
 
     <h2 class="list-title" id="listTitle" hidden>Mes projets</h2>
     <div id="projects" class="projects"></div>
-    <input id="fileInput" type="file" hidden>
   </section>
 
   <!-- CHOIX DE LA PAGE (PDF de plusieurs pages) -->
@@ -114,6 +114,11 @@
 
   <div id="toast" class="toast" hidden></div>
 
+  <script>
+    // Affiche les erreurs à l'écran (sinon, sur iPad, un bouton semble juste « ne rien faire »).
+    window.addEventListener('error', function (e) { var t = document.getElementById('toast'); if (t) { t.textContent = 'Erreur : ' + (e.message || e); t.hidden = false; } });
+    window.addEventListener('unhandledrejection', function (e) { var t = document.getElementById('toast'); if (t) { t.textContent = 'Erreur : ' + ((e.reason && e.reason.message) || e.reason); t.hidden = false; } });
+  </script>
   <script type="module" src="js/app.js"></script>
 </body>
 </html>
