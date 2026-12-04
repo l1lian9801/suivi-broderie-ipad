@@ -23,6 +23,83 @@ function upper(a, v) {
   return lo;
 }
 
+/**
+ * Netteté des symboles : beaucoup de modèles PDF contiennent, pour chaque case, une
+ * petite image (souvent 32 × 32 px) : agrandie, elle devient floue. Une case contient
+ * deux couleurs (le fond et le symbole) : on cherche ces deux couleurs, puis chaque
+ * pixel prend la plus proche. Le contour du symbole redevient net à tout zoom.
+ * @param c canvas du rendu, r région rendue (pixels de base), gx/gy lignes (pixels de base)
+ */
+function sharpenCells(c, r, gx, gy) {
+  const k = c.width / r.w;
+  if ((gx[gx.length - 1] - gx[0]) / (gx.length - 1) * k < 24) return; // cases petites : inutile
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  const img = ctx.getImageData(0, 0, c.width, c.height);
+  const d = img.data, W = c.width, H = c.height;
+  const col = (a) => {
+    const out = [];
+    for (let i = 0; i < a.length - 1; i++) {
+      const p0 = Math.round((a[i] - (a === gx ? r.x : r.y)) * k), p1 = Math.round((a[i + 1] - (a === gx ? r.x : r.y)) * k);
+      const lim = a === gx ? W : H;
+      if (p1 <= 0 || p0 >= lim) continue;
+      out.push([Math.max(0, p0), Math.min(lim, p1)]);
+    }
+    return out;
+  };
+  const cx = col(gx), cy = col(gy);
+  const A = new Float64Array(4), B = new Float64Array(4);
+  for (const [y0, y1] of cy) {
+    for (const [x0, x1] of cx) {
+      if (x1 - x0 < 4 || y1 - y0 < 4) continue;
+      // marge : on évite les lignes de la grille du PDF au bord de la case
+      const m = Math.max(1, Math.round((x1 - x0) * 0.08));
+      const ax = x0 + m, bx = x1 - m, ay = y0 + m, by = y1 - m;
+      const step = Math.max(1, Math.floor((bx - ax) / 24));
+      // départ : pixel le plus sombre et le plus clair
+      let lo = 1e9, hi = -1, pl = 0, ph = 0;
+      for (let y = ay; y < by; y += step)
+        for (let x = ax; x < bx; x += step) {
+          const p = (y * W + x) * 4, l = d[p] * 3 + d[p + 1] * 6 + d[p + 2];
+          if (l < lo) (lo = l), (pl = p);
+          if (l > hi) (hi = l), (ph = p);
+        }
+      let c1 = [d[pl], d[pl + 1], d[pl + 2]], c2 = [d[ph], d[ph + 1], d[ph + 2]];
+      for (let it = 0; it < 4; it++) {
+        A.fill(0);
+        B.fill(0);
+        for (let y = ay; y < by; y += step)
+          for (let x = ax; x < bx; x += step) {
+            const p = (y * W + x) * 4, R = d[p], G = d[p + 1], Bl = d[p + 2];
+            const e1 = (R - c1[0]) ** 2 + (G - c1[1]) ** 2 + (Bl - c1[2]) ** 2;
+            const e2 = (R - c2[0]) ** 2 + (G - c2[1]) ** 2 + (Bl - c2[2]) ** 2;
+            const T = e1 <= e2 ? A : B;
+            T[0] += R;
+            T[1] += G;
+            T[2] += Bl;
+            T[3]++;
+          }
+        if (A[3]) c1 = [A[0] / A[3], A[1] / A[3], A[2] / A[3]];
+        if (B[3]) c2 = [B[0] / B[3], B[1] / B[3], B[2] / B[3]];
+      }
+      const dist = Math.abs(c1[0] - c2[0]) + Math.abs(c1[1] - c2[1]) + Math.abs(c1[2] - c2[2]);
+      // case à deux couleurs : chaque pixel (bords compris) prend la plus proche
+      if (dist >= 60) {
+        for (let y = y0; y < y1; y++)
+          for (let x = x0; x < x1; x++) {
+            const p = (y * W + x) * 4, R = d[p], G = d[p + 1], Bl = d[p + 2];
+            const e1 = (R - c1[0]) ** 2 + (G - c1[1]) ** 2 + (Bl - c1[2]) ** 2;
+            const e2 = (R - c2[0]) ** 2 + (G - c2[1]) ** 2 + (Bl - c2[2]) ** 2;
+            const t = e1 <= e2 ? c1 : c2;
+            d[p] = t[0];
+            d[p + 1] = t[1];
+            d[p + 2] = t[2];
+          }
+      }
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
 export class PatternView {
   /**
    * @param {HTMLCanvasElement} canvas
@@ -72,7 +149,8 @@ export class PatternView {
   /** Branche le modèle d'origine pour le rendu net au zoom. */
   setSource(source) {
     this.source = source;
-    this.detail = new Detail(source, () => this.vp.request());
+    const gx = Array.from(this.xs, (x) => x + this.gx), gy = Array.from(this.ys, (y) => y + this.gy);
+    this.detail = new Detail(source, () => this.vp.request(), (c, r) => sharpenCells(c, r, gx, gy));
     this.vp.request();
   }
 

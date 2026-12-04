@@ -116,8 +116,85 @@ async function pdfSource(doc, pageIndex, s0) {
       if (task) task.cancel();
       doc.destroy();
     },
+    /**
+     * Grille lue directement dans le PDF : beaucoup de modèles dessinent chaque case
+     * avec une petite image (couleur + symbole). La position de ces images donne la
+     * grille exacte, sans deviner à partir des pixels.
+     */
+    async cellGrid() {
+      const O = pdfjs.OPS;
+      const ops = await page.getOperatorList();
+      const vp = page.getViewport({ scale: s0 });
+      const mul = (a, b) => [
+        a[0] * b[0] + a[2] * b[1], a[1] * b[0] + a[3] * b[1],
+        a[0] * b[2] + a[2] * b[3], a[1] * b[2] + a[3] * b[3],
+        a[0] * b[4] + a[2] * b[5] + a[4], a[1] * b[4] + a[3] * b[5] + a[5],
+      ];
+      const rects = [];
+      const add = (m) => {
+        const p = [[0, 0], [1, 1], [0, 1], [1, 0]].map(([u, v]) => vp.convertToViewportPoint(m[0] * u + m[2] * v + m[4], m[1] * u + m[3] * v + m[5]));
+        const xs = p.map((q) => q[0]), ys = p.map((q) => q[1]);
+        rects.push([Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]);
+      };
+      let m = [1, 0, 0, 1, 0, 0];
+      const stack = [];
+      const { fnArray: F, argsArray: A } = ops;
+      for (let i = 0; i < F.length; i++) {
+        const f = F[i], a = A[i];
+        if (f === O.save) stack.push(m);
+        else if (f === O.restore) m = stack.pop() || [1, 0, 0, 1, 0, 0];
+        else if (f === O.transform) m = mul(m, a);
+        else if (f === O.paintFormXObjectBegin) {
+          stack.push(m);
+          if (a && a[0]) m = mul(m, a[0]);
+        } else if (f === O.paintFormXObjectEnd) m = stack.pop() || [1, 0, 0, 1, 0, 0];
+        else if (f === O.paintImageXObject || f === O.paintInlineImageXObject) add(m);
+        else if (f === O.paintImageXObjectRepeat) {
+          const [, sx, sy, pos] = a;
+          for (let k = 0; k + 1 < pos.length; k += 2) add(mul(m, [sx, 0, 0, sy, pos[k], pos[k + 1]]));
+        } else if (f === O.paintInlineImageXObjectGroup) {
+          for (const e of a[1] || []) if (e.transform) add(mul(m, e.transform));
+        }
+      }
+      return gridFromRects(rects);
+    },
   };
   return src;
+}
+
+function median(a) {
+  const b = [...a].sort((x, y) => x - y);
+  return b[b.length >> 1];
+}
+
+/** Grille régulière à partir des rectangles des images de case (pixels de base). */
+export function gridFromRects(rects) {
+  if (rects.length < 50) return null;
+  const ws = rects.map((r) => r[2] - r[0]), hs = rects.map((r) => r[3] - r[1]);
+  const W = median(ws), H = median(hs);
+  if (!(W > 1) || !(H > 1) || Math.abs(W / H - 1) > 0.25) return null;
+  // seulement les images de la taille d'une case
+  const cells = rects.filter((r) => Math.abs(r[2] - r[0] - W) < W * 0.15 && Math.abs(r[3] - r[1] - H) < H * 0.15);
+  if (cells.length < 50 || cells.length < rects.length * 0.5) return null;
+  const axis = (lo, hi, P) => {
+    const a = Math.min(...lo), b = Math.max(...hi);
+    // pas exact : écart moyen entre positions de cases, sur toute la largeur
+    const n = Math.max(1, Math.round((b - a) / P));
+    const lines = [];
+    for (let i = 0; i <= n; i++) lines.push(a + ((b - a) * i) / n);
+    // les cases doivent tomber sur la grille
+    const step = (b - a) / n;
+    let bad = 0;
+    for (const v of lo) {
+      const t = (v - a) / step;
+      if (Math.abs(t - Math.round(t)) > 0.25) bad++;
+    }
+    return bad > lo.length * 0.1 ? null : lines;
+  };
+  const xs = axis(cells.map((r) => r[0]), cells.map((r) => r[2]), W);
+  const ys = axis(cells.map((r) => r[1]), cells.map((r) => r[3]), H);
+  if (!xs || !ys || xs.length < 6 || ys.length < 6) return null;
+  return { xs, ys };
 }
 
 // ---------------------------------------------------------------- SVG
@@ -243,9 +320,11 @@ export async function openSource(kind, bytes, o = {}) {
  * want() est appelé à chaque image ; le rendu part quand la vue ne bouge plus.
  */
 export class Detail {
-  constructor(source, onReady) {
+  /** post(canvas, région) : retouche optionnelle du rendu (ex. netteté des symboles) */
+  constructor(source, onReady, post) {
     this.src = source;
     this.onReady = onReady;
+    this.post = post;
     this.cur = null; // { c, x, y, w, h }
     this.key = '';
     this.timer = 0;
@@ -283,6 +362,13 @@ export class Detail {
         console.warn(e);
       }
       if (!canvas || this.key !== key) return;
+      if (this.post) {
+        try {
+          this.post(canvas, { x: x0, y: y0, w: x1 - x0, h: y1 - y0 });
+        } catch (e) {
+          console.warn(e);
+        }
+      }
       if (this.cur) this.cur.c.width = this.cur.c.height = 0;
       this.cur = { c: canvas, x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
       this.onReady();
