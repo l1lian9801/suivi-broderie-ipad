@@ -260,7 +260,15 @@ async function renderSharp() {
   const r = stage.getBoundingClientRect();
   let x0 = -V.tx / V.s, y0 = -V.ty / V.s;
   let x1 = (r.width - V.tx) / V.s, y1 = (r.height - V.ty) / V.s;
-  const mx = (x1 - x0) * 0.15, my = (y1 - y0) * 0.15; // marge pour les petits déplacements
+  // Rendu déjà prêt (ou en cours) qui couvre la vue à une résolution proche : on le garde.
+  // Évite de recommencer un long rendu à chaque petit déplacement ou toucher.
+  const fits = (s) =>
+    s && s.rect.x0 <= Math.max(0, x0) + 0.5 && s.rect.y0 <= Math.max(0, y0) + 0.5 &&
+    s.rect.x1 >= Math.min(V.W, x1) - 0.5 && s.rect.y1 >= Math.min(V.H, y1) - 0.5 &&
+    s.k >= k * 0.85 - 0.01 && s.k <= k * 1.8;
+  if (sharp.canvas && fits({ rect: sharp.rect, k: sharp.k })) return;
+  if (sharp.task && fits(sharp.pending)) return;
+  const mx = (x1 - x0) * 0.35, my = (y1 - y0) * 0.35; // marge pour les déplacements
   x0 = Math.max(0, x0 - mx);
   y0 = Math.max(0, y0 - my);
   x1 = Math.min(V.W, x1 + mx);
@@ -287,10 +295,12 @@ async function renderSharp() {
   if (sharp.task) sharp.task.cancel();
   const task = page.render({ canvasContext: ctx, canvas: c, viewport });
   sharp.task = task;
+  sharp.pending = { rect: { x0, y0, x1, y1 }, k };
   try {
     await task.promise;
   } catch (e) {
     if (e?.name !== 'RenderingCancelledException') console.warn('rendu net', e);
+    if (sharp.task === task) sharp.task = sharp.pending = null;
     c.width = c.height = 0;
     return; // annulé (nouveau zoom entre-temps)
   }
@@ -302,6 +312,8 @@ async function renderSharp() {
   const old = sharp.canvas;
   sharp.canvas = c;
   sharp.rect = { x0, y0, x1, y1 };
+  sharp.k = k;
+  sharp.pending = null;
   if (old) old.width = old.height = 0;
   queueRedraw();
 }
@@ -611,11 +623,14 @@ function drawManualMarks() {
 function clampPan() {
   const r = stage.getBoundingClientRect();
   const m = 48;
-  const pw = V.W * V.s, ph = V.H * V.s;
-  if (pw <= r.width) V.tx = (r.width - pw) / 2;
-  else V.tx = Math.min(m, Math.max(r.width - pw - m, V.tx));
-  if (ph <= r.height) V.ty = (r.height - ph) / 2;
-  else V.ty = Math.min(m, Math.max(r.height - ph - m, V.ty));
+  // contenu = la grille si elle existe, sinon la page
+  const bx0 = V.gx ? V.gx[0] : 0, bx1 = V.gx ? V.gx[V.cols] : V.W;
+  const by0 = V.gy ? V.gy[0] : 0, by1 = V.gy ? V.gy[V.rows] : V.H;
+  const pw = (bx1 - bx0) * V.s, ph = (by1 - by0) * V.s;
+  if (pw <= r.width) V.tx = (r.width - pw) / 2 - bx0 * V.s;
+  else V.tx = Math.min(m - bx0 * V.s, Math.max(r.width - m - bx1 * V.s, V.tx));
+  if (ph <= r.height) V.ty = (r.height - ph) / 2 - by0 * V.s;
+  else V.ty = Math.min(m - by0 * V.s, Math.max(r.height - m - by1 * V.s, V.ty));
 }
 function applyView() {
   if (!(V.s > 0) || !Number.isFinite(V.tx) || !Number.isFinite(V.ty)) return;
@@ -628,12 +643,21 @@ function clampScale(s) {
   const max = Math.max(V.fit * 4, 160 / cell);
   return Math.min(max, Math.max(V.fit * 0.5, s));
 }
+// Vue d'ensemble : la grille du modèle centrée à l'écran (sinon la page entière)
 function fitView() {
   const r = stage.getBoundingClientRect();
-  V.fit = Math.min(r.width / V.W, r.height / V.H) * 0.98;
+  let bx0 = 0, by0 = 0, bx1 = V.W, by1 = V.H;
+  if (V.gx) {
+    const mx = (V.gx[V.cols] - V.gx[0]) * 0.02, my = (V.gy[V.rows] - V.gy[0]) * 0.02;
+    bx0 = Math.max(0, V.gx[0] - mx);
+    bx1 = Math.min(V.W, V.gx[V.cols] + mx);
+    by0 = Math.max(0, V.gy[0] - my);
+    by1 = Math.min(V.H, V.gy[V.rows] + my);
+  }
+  V.fit = Math.min(r.width / (bx1 - bx0), r.height / (by1 - by0));
   V.s = V.fit;
-  V.tx = (r.width - V.W * V.s) / 2;
-  V.ty = (r.height - V.H * V.s) / 2;
+  V.tx = (r.width - (bx1 + bx0) * V.s) / 2;
+  V.ty = (r.height - (by1 + by0) * V.s) / 2;
   applyView();
 }
 function zoomAt(factor, cx, cy) {
@@ -743,8 +767,6 @@ function local(e) {
 
 stage.addEventListener('pointerdown', (e) => {
   if (e.target.closest('button')) return;
-  // un rendu net en cours est abandonné pour que le geste reste fluide
-  if (sharp.task) sharp.task.cancel();
   // premier doigt d'un nouveau geste : oublie d'éventuels doigts « fantômes »
   if (e.isPrimary && e.pointerType === 'touch') {
     pointers.clear();
