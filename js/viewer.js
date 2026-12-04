@@ -124,6 +124,7 @@ export class PatternView {
     this.undoStack = [];
     this.press = -1;
     this.saveTimer = 0;
+    this.opacity = meta.opacity || 1; // opacité du modèle
 
     // cases faites, 1 pixel par case (vue d'ensemble, quand les cases sont minuscules)
     this.doneLayer = makeCanvas(this.cols, this.rows);
@@ -144,6 +145,13 @@ export class PatternView {
     });
     this.vp.margins = opts.margins || { top: 0, bottom: 0 };
     this.vp.fit();
+  }
+
+  setOpacity(v) {
+    this.opacity = v;
+    this.meta.opacity = v;
+    this.vp.request();
+    this.scheduleSave();
   }
 
   /** Branche le modèle d'origine pour le rendu net au zoom. */
@@ -221,7 +229,7 @@ export class PatternView {
   draw(ctx, vp) {
     const d = vp.dpr;
     const cw = vp.c.width, ch = vp.c.height;
-    ctx.fillStyle = '#26211f';
+    ctx.fillStyle = '#efe7d8';
     ctx.fillRect(0, 0, cw, ch);
     const xs = this.xs, ys = this.ys, cols = this.cols, rows = this.rows;
     const k = vp.scale * d; // pixels écran (physiques) par pixel du modèle
@@ -245,6 +253,7 @@ export class PatternView {
       // seulement la partie visible
       const ax = Math.max(0, -ox / k), ay = Math.max(0, -oy / k);
       const bx = Math.min(W, (cw - ox) / k), by = Math.min(H, (ch - oy) / k);
+      ctx.globalAlpha = this.opacity;
       if (bx > ax && by > ay) {
         ctx.imageSmoothingEnabled = true;
         ctx.imageSmoothingQuality = 'high';
@@ -260,6 +269,7 @@ export class PatternView {
         this.detail.draw(ctx, (x, y) => [ox + (x - this.gx) * k, oy + (y - this.gy) * k]);
         ctx.restore();
       }
+      ctx.globalAlpha = 1;
     }
 
     // 2. cases faites : rouge plein

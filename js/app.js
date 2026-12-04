@@ -9,6 +9,7 @@ const $ = (id) => document.getElementById(id);
 const screens = ['home', 'pages', 'calib', 'work'];
 function show(id) {
   for (const s of screens) $(s).hidden = s !== id;
+  window.scrollTo(0, 0);
 }
 
 // ---------- petites aides d'interface ----------
@@ -312,6 +313,7 @@ $('btnAdjust').onclick = () => {
 $('btnCalibOk').onclick = async () => {
   if (!calib || !importSource) return;
   const name = $('projName').value.trim() || 'Ma broderie';
+  if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
   const grid = calib.grid;
   const cols = grid.xs.length - 1, rows = grid.ys.length - 1;
   busy(`Préparation de ${fmt(cols * rows)} cases…`);
@@ -361,8 +363,12 @@ async function openProject(id) {
     show('work');
     await nextFrame();
     if (view) view.destroy();
-    const top = document.querySelector('#work .bar').offsetHeight;
-    view = new PatternView($('workCanvas'), meta, cells, baseImg, { onChange: updateWorkHeader, margins: { top, bottom: 6 } });
+    const top = $('work').querySelector('.work-top').getBoundingClientRect().bottom + 8;
+    const bottom = window.innerHeight - $('work').querySelector('.dock').getBoundingClientRect().top + 8;
+    view = new PatternView($('workCanvas'), meta, cells, baseImg, { onChange: updateWorkHeader, margins: { top, bottom } });
+    const op = Math.round((meta.opacity || 1) * 100);
+    $('opacity').value = op;
+    $('opacityVal').textContent = op + ' %';
     updateWorkHeader();
     // modèle d'origine pour le rendu net au zoom (en arrière-plan)
     const v = view;
@@ -398,6 +404,11 @@ async function closeProject() {
 }
 
 $('btnBack').onclick = closeProject;
+$('opacity').oninput = () => {
+  const v = +$('opacity').value;
+  $('opacityVal').textContent = v + ' %';
+  if (view) view.setOpacity(v / 100);
+};
 $('btnUndo').onclick = () => view && (view.undo(), updateWorkHeader());
 $('btnFit').onclick = () => view && view.vp.fit();
 // sauvegarde si l'appli passe en arrière-plan
@@ -405,6 +416,16 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden' && view) view.save();
 });
 window.addEventListener('pagehide', () => view && view.save());
+// iOS : après le clavier (nom du projet), la page reste parfois décalée vers le haut ;
+// l'écran affiché et la zone touchée ne correspondent plus. On remet tout en place.
+const unshift = () => {
+  if (window.scrollX || window.scrollY) window.scrollTo(0, 0);
+  if (document.scrollingElement) document.scrollingElement.scrollTop = 0;
+};
+document.addEventListener('focusout', () => setTimeout(unshift, 50));
+window.addEventListener('scroll', unshift);
+if (window.visualViewport) window.visualViewport.addEventListener('resize', () => setTimeout(unshift, 50));
+
 // pas de zoom de page Safari (le zoom est géré par l'appli)
 document.addEventListener('gesturestart', (e) => e.preventDefault());
 
