@@ -3,6 +3,7 @@ import { db, askPersistence } from './db.js';
 import * as imp from './importer.js';
 import { Calibrator } from './calibrate.js';
 import { PatternView } from './viewer.js';
+import * as srcs from './source.js';
 
 const $ = (id) => document.getElementById(id);
 const screens = ['home', 'pages', 'calib', 'work'];
@@ -120,10 +121,13 @@ function projectMenu(card, m) {
       if (await dialog(`Remettre « ${m.name} » à zéro ? Tous les points cochés seront décochés.`, { ok: 'Remettre à zéro' })) {
         m.done = 0;
         await db.saveProgress(m, m.id, new Uint8Array(m.cols * m.rows));
-        const cells = await db.getCells(m.id);
-        const t = imp.thumbnail(cells.colors, null, m.cols, m.rows);
-        const blob = await new Promise((r) => t.toBlob(r, 'image/png'));
-        await db.putBlob(m.id + ':thumb', { type: blob.type, data: await blob.arrayBuffer() });
+        const rec = await db.getBlob(m.id + ':base');
+        if (rec) {
+          const img = await loadBlobImage(rec);
+          const t = imp.thumbnail(img, img.naturalWidth, img.naturalHeight, m.grid, null);
+          const blob = await new Promise((r) => t.toBlob(r, 'image/jpeg', 0.85));
+          await db.putBlob(m.id + ':thumb', { type: blob.type, data: await blob.arrayBuffer() });
+        }
         renderHome();
       }
     } else if (a === 'delete') {
@@ -144,19 +148,36 @@ $('btnContinue').onclick = async () => {
 };
 
 // ---------- Import ----------
-let pdf = null; // PDF ouvert
+let pdfDoc = null; // PDF ouvert (choix de la page)
 let calib = null;
-let importSrc = null; // canvas du modèle
+let importSource = null; // modèle en cours d'import (source.js)
+let importFile = null; // { bytes, type }
 let importToken = 0;
+
+async function loadBlobImage(rec) {
+  const url = URL.createObjectURL(new Blob([rec.data], { type: rec.type }));
+  const img = new Image();
+  img.src = url;
+  try {
+    await img.decode();
+  } catch (e) {
+    await new Promise((r) => {
+      img.onload = img.onerror = r;
+    });
+  }
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return img;
+}
 
 function cancelImport() {
   importToken++;
-  if (pdf) pdf.close();
-  pdf = null;
   if (calib) calib.destroy();
   calib = null;
-  if (importSrc) importSrc.width = importSrc.height = 0;
-  importSrc = null;
+  if (importSource) importSource.close();
+  else if (pdfDoc) pdfDoc.destroy();
+  importSource = null;
+  pdfDoc = null;
+  importFile = null;
   busy(null);
   renderHome();
 }
@@ -166,7 +187,7 @@ $('fileInput').onchange = async () => {
   const file = $('fileInput').files[0];
   $('fileInput').value = ''; // permet de réimporter le même fichier
   if (!file) return;
-  const k = imp.kind(file);
+  const k = srcs.kindOf(file);
   if (!k) {
     toast('Format non reconnu : choisis un fichier PDF, SVG ou une image.');
     return;
@@ -176,31 +197,28 @@ $('fileInput').onchange = async () => {
   try {
     busy('Ouverture du modèle…');
     await nextFrame();
+    const bytes = await file.arrayBuffer();
+    importFile = { bytes, type: file.type || (k === 'svg' ? 'image/svg+xml' : k === 'pdf' ? 'application/pdf' : '') };
+    let page = 0;
     if (k === 'pdf') {
-      pdf = await imp.openPdf(file);
-      let page = 0;
-      if (pdf.pages > 1) {
+      pdfDoc = await srcs.openPdfDoc(bytes);
+      if (pdfDoc.numPages > 1) {
         busy(null);
         page = await pickPage(token);
         if (page === null || token !== importToken) return;
       }
-      busy('Rendu du modèle en haute définition…');
-      await nextFrame();
-      importSrc = await pdf.render(page);
-      pdf.close();
-      pdf = null;
-    } else if (k === 'svg') {
-      importSrc = await imp.renderSvg(file);
-    } else {
-      importSrc = await imp.renderImage(file);
     }
+    busy('Rendu du modèle en haute définition…');
+    await nextFrame();
+    importSource = await srcs.openSource(k, bytes, { page, doc: pdfDoc, type: file.type });
+    await importSource.renderBase();
     if (token !== importToken) return;
     busy('Recherche de la grille…');
     await nextFrame();
-    const grid = imp.detect(importSrc);
+    const grid = imp.detect(importSource.base);
     if (token !== importToken) return;
     busy(null);
-    startCalibration(importSrc, grid, name);
+    startCalibration(importSource, grid, name);
   } catch (err) {
     console.error(err);
     busy(null);
@@ -214,7 +232,7 @@ function pickPage(token) {
     show('pages');
     const list = $('pageList');
     list.textContent = '';
-    for (let i = 0; i < pdf.pages; i++) {
+    for (let i = 0; i < pdfDoc.numPages; i++) {
       const b = document.createElement('button');
       b.className = 'page-item';
       b.innerHTML = `<div class="ph" style="aspect-ratio:3/4"></div><span>Page ${i + 1}</span>`;
@@ -223,9 +241,9 @@ function pickPage(token) {
     }
     // miniatures une par une
     (async () => {
-      for (let i = 0; i < pdf.pages && token === importToken && pdf; i++) {
+      for (let i = 0; pdfDoc && i < pdfDoc.numPages && token === importToken; i++) {
         try {
-          const c = await pdf.thumb(i);
+          const c = await srcs.pdfThumb(pdfDoc, i);
           if (token !== importToken) return;
           const ph = list.children[i].querySelector('.ph');
           ph.replaceWith(c);
@@ -251,12 +269,13 @@ function updateCalibUi() {
   $('inRows').value = calib.rows;
 }
 
-function startCalibration(src, grid, name) {
+function startCalibration(source, grid, name) {
+  const src = source.base;
   show('calib');
   document.querySelectorAll('[data-action="cancel-import"]').forEach((x) => (x.onclick = cancelImport));
   $('projName').value = name;
   const found = !!grid;
-  calib = new Calibrator($('calibCanvas'), src, grid || imp.guessGrid(src), updateCalibUi);
+  calib = new Calibrator($('calibCanvas'), source, grid || imp.guessGrid(src), updateCalibUi);
   updateCalibUi();
   $('calibMsg').textContent = found
     ? `Grille trouvée : ${calib.cols} × ${calib.rows} cases. Zoome pour vérifier que les lignes roses suivent la grille du modèle, puis touche Valider.`
@@ -283,20 +302,23 @@ $('btnAdjust').onclick = () => {
 };
 
 $('btnCalibOk').onclick = async () => {
-  if (!calib || !importSrc) return;
+  if (!calib || !importSource) return;
   const name = $('projName').value.trim() || 'Ma broderie';
   const grid = calib.grid;
   const cols = grid.xs.length - 1, rows = grid.ys.length - 1;
   busy(`Préparation de ${fmt(cols * rows)} cases…`);
   await nextFrame();
   try {
-    const p = await imp.buildProject(importSrc, grid, name);
+    const p = await imp.buildProject(importSource, grid, name, importFile);
     await db.createProject(p.meta, p.cells, p.blobs);
     askPersistence();
     calib.destroy();
     calib = null;
-    importSrc.width = importSrc.height = 0;
-    importSrc = null;
+    importSource.close();
+    importSource.base.width = importSource.base.height = 0;
+    importSource = null;
+    pdfDoc = null;
+    importFile = null;
     busy(null);
     openProject(p.meta.id);
   } catch (err) {
@@ -308,7 +330,6 @@ $('btnCalibOk').onclick = async () => {
 
 // ---------- Broderie ----------
 let view = null;
-let originalUrl = null;
 
 function updateWorkHeader() {
   const m = view.meta;
@@ -324,15 +345,27 @@ async function openProject(id) {
     const meta = await db.getMeta(id);
     const cells = await db.getCells(id);
     if (!meta || !cells) throw new Error('Projet introuvable');
+    if (!meta.grid) throw new Error('projet créé avec une ancienne version, réimporte le modèle');
+    const baseRec = await db.getBlob(id + ':base');
+    const baseImg = baseRec ? await loadBlobImage(baseRec) : null;
     meta.openedAt = Date.now();
     db.putMeta(meta);
     show('work');
     await nextFrame();
     if (view) view.destroy();
     const top = document.querySelector('#work .bar').offsetHeight;
-    view = new PatternView($('workCanvas'), meta, cells, null, { onChange: updateWorkHeader, margins: { top, bottom: 6 } });
-    $('btnView').classList.remove('on');
+    view = new PatternView($('workCanvas'), meta, cells, baseImg, { onChange: updateWorkHeader, margins: { top, bottom: 6 } });
     updateWorkHeader();
+    // modèle d'origine pour le rendu net au zoom (en arrière-plan)
+    const v = view;
+    db.getBlob(id + ':source')
+      .then((rec) => rec && srcs.openSource(meta.src.kind, rec.data, { page: meta.src.page, s0: meta.src.s0, type: rec.type }))
+      .then((source) => {
+        if (!source) return;
+        if (view === v) v.setSource(source);
+        else source.close();
+      })
+      .catch((e) => console.warn('rendu net indisponible', e));
   } catch (err) {
     console.error(err);
     toast("Impossible d'ouvrir le projet : " + (err.message || err), 5000);
@@ -353,32 +386,12 @@ async function closeProject() {
     console.error(e);
   }
   v.destroy();
-  if (originalUrl) URL.revokeObjectURL(originalUrl);
-  originalUrl = null;
   renderHome();
 }
 
 $('btnBack').onclick = closeProject;
 $('btnUndo').onclick = () => view && (view.undo(), updateWorkHeader());
 $('btnFit').onclick = () => view && view.vp.fit();
-$('btnView').onclick = async () => {
-  if (!view) return;
-  if (!view.image) {
-    const rec = await db.getBlob(view.meta.id + ':image');
-    if (!rec) return toast("Modèle d'origine indisponible");
-    originalUrl = URL.createObjectURL(new Blob([rec.data], { type: rec.type }));
-    const img = new Image();
-    img.src = originalUrl;
-    await img.decode().catch(() => {});
-    if (!view) return;
-    view.image = img;
-  }
-  const on = !view.showOriginal;
-  view.setOriginal(on);
-  $('btnView').classList.toggle('on', on);
-  toast(on ? "Modèle d'origine" : 'Couleurs du modèle', 1200);
-};
-
 // sauvegarde si l'appli passe en arrière-plan
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden' && view) view.save();

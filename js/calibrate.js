@@ -4,10 +4,14 @@
 
 import { Viewport } from './viewport.js';
 import { uniform } from './importer.js';
+import { Detail } from './source.js';
 
 export class Calibrator {
-  constructor(canvas, src, grid, onChange) {
+  /** @param source modèle (source.js) dont l'image de base est déjà rendue */
+  constructor(canvas, source, grid, onChange) {
+    const src = source.base;
     this.src = src;
+    this.detail = new Detail(source, () => this.vp.request());
     this.grid = grid;
     this.onChange = onChange || (() => {});
     this.adjust = false;
@@ -85,6 +89,7 @@ export class Calibrator {
 
   destroy() {
     this.vp.destroy();
+    this.detail.destroy();
   }
 
   draw(ctx, vp) {
@@ -92,9 +97,14 @@ export class Calibrator {
     ctx.fillStyle = '#26211f';
     ctx.fillRect(0, 0, vp.c.width, vp.c.height);
     ctx.setTransform(vp.scale * d, 0, 0, vp.scale * d, vp.ox * d, vp.oy * d);
-    ctx.imageSmoothingEnabled = vp.scale < 2;
+    ctx.imageSmoothingEnabled = true;
     ctx.drawImage(this.src, 0, 0);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
+    // rendu net de la partie visible quand on zoome
+    const ax = Math.max(0, -vp.ox / vp.scale), ay = Math.max(0, -vp.oy / vp.scale);
+    const bx = Math.min(this.src.width, (vp.W - vp.ox) / vp.scale), by = Math.min(this.src.height, (vp.H - vp.oy) / vp.scale);
+    if (bx > ax && by > ay) this.detail.want(ax, ay, bx - ax, by - ay, vp.scale * d);
+    this.detail.draw(ctx, (x, y) => [(vp.ox + x * vp.scale) * d, (vp.oy + y * vp.scale) * d]);
 
     const { xs, ys } = this.grid;
     const sx = (x) => (vp.ox + x * vp.scale) * d, sy = (y) => (vp.oy + y * vp.scale) * d;

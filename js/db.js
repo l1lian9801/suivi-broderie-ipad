@@ -77,8 +77,7 @@ export const db = {
     tx(['meta', 'cells', 'blobs'], 'readwrite', (m, c, b) => {
       m.delete(id);
       c.delete(id);
-      b.delete(id + ':image');
-      b.delete(id + ':thumb');
+      for (const k of ['image', 'thumb', 'base', 'source']) b.delete(id + ':' + k);
     }),
 };
 
