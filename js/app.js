@@ -366,6 +366,9 @@ async function openProject(id) {
     const top = $('work').querySelector('.work-top').getBoundingClientRect().bottom + 8;
     const bottom = window.innerHeight - $('work').querySelector('.dock').getBoundingClientRect().top + 8;
     view = new PatternView($('workCanvas'), meta, cells, baseImg, { onChange: updateWorkHeader, margins: { top, bottom } });
+    setUnlocked(false);
+    view.onRefused = (why) =>
+      toast(why === 'locked' ? 'Carré verrouillé : touche « Déverrouiller » pour l’enlever' : 'Mode déverrouillé : touche un carré rouge pour l’enlever', 2200);
     const op = Math.round((meta.opacity || 1) * 100);
     $('opacity').value = op;
     $('opacityVal').textContent = op + ' %';
@@ -410,6 +413,18 @@ $('opacity').oninput = () => {
   if (view) view.setOpacity(v / 100);
 };
 $('btnUndo').onclick = () => view && (view.undo(), updateWorkHeader());
+function setUnlocked(on) {
+  if (view) view.unlocked = on;
+  const b = $('btnLock');
+  b.setAttribute('aria-pressed', String(on));
+  b.textContent = on ? '🔓 Verrouiller' : '🔒 Déverrouiller';
+}
+$('btnLock').onclick = () => {
+  if (!view) return;
+  const on = !view.unlocked;
+  setUnlocked(on);
+  toast(on ? 'Déverrouillé : touche un carré rouge pour l’enlever' : 'Verrouillé : les carrés rouges sont protégés', 2200);
+};
 $('btnFit').onclick = () => view && view.vp.fit();
 // sauvegarde si l'appli passe en arrière-plan
 document.addEventListener('visibilitychange', () => {

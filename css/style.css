@@ -142,6 +142,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .dock-btn { width: 56px; height: 56px; border-radius: 50%; border: 0; background: rgba(255,255,255,0.1); color: #fff; font-size: 26px; }
 .dock-btn:active { background: rgba(255,255,255,0.25); }
 .dock-btn:disabled { opacity: 0.35; }
+.dock-lock { height: 56px; padding: 0 18px; border-radius: 28px; border: 0; background: rgba(255,255,255,0.1); color: #fff; font-size: 16px; font-weight: 800; white-space: nowrap; }
+.dock-lock[aria-pressed="true"] { background: #e02424; color: #fff; }
 .dock-opacity { display: flex; align-items: center; gap: 10px; height: 56px; padding: 0 16px 0 14px; border-radius: 28px; background: var(--lilac); color: var(--ink); }
 .dock-icon { font-size: 22px; }
 .dock-val { min-width: 52px; font-weight: 800; font-size: 15px; text-align: right; }
