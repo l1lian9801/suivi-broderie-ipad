@@ -172,9 +172,15 @@ export class PatternView {
   tap(x, y) {
     const k = this.cellAt(x, y);
     if (k < 0) return;
-    this.toggle(k);
-    this.undoStack.push(k);
+    // Un carré rouge est verrouillé : on ne peut l'enlever qu'en mode « Déverrouiller ».
+    // En mode « Déverrouiller », un toucher enlève un carré rouge et ne colorie rien.
+    if (!!this.done[k] !== !!this.unlocked) {
+      if (this.onRefused) this.onRefused(this.unlocked ? 'empty' : 'locked');
+      return;
+    }
+    this.undoStack.push(k); // avant toggle : le bouton ↶ s'active tout de suite
     if (this.undoStack.length > 500) this.undoStack.shift();
+    this.toggle(k);
   }
 
   toggle(k) {
